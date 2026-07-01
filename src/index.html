@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Desktop Pet</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="stage" aria-label="Desktop pet">
+      <section class="bubble" id="bubble" aria-live="polite"></section>
+      <section class="assistant-panel" id="assistantPanel" aria-label="Work assistant" aria-hidden="true">
+        <header class="assistant-header">
+          <div>
+            <span class="assistant-kicker">Work Assistant</span>
+            <strong id="assistantTitle">Chat</strong>
+          </div>
+          <button class="assistant-close" id="assistantClose" type="button" aria-label="Close chat">x</button>
+        </header>
+        <section class="assistant-content">
+          <section class="assistant-page is-active" data-page="chat" aria-hidden="false">
+            <section class="assistant-log" id="assistantLog" aria-live="polite"></section>
+            <form class="assistant-form" id="assistantForm">
+              <input id="assistantInput" type="text" autocomplete="off" placeholder="Ask anything..." />
+              <button id="assistantSubmit" type="submit">Send</button>
+            </form>
+          </section>
+          <section class="assistant-page hub-page" data-page="hub" aria-hidden="true">
+            <nav class="hub-tabs" aria-label="Hub pages">
+              <button class="hub-tab is-active" type="button" data-hub-section="memo" aria-selected="true">Memo</button>
+              <button class="hub-tab" type="button" data-hub-section="todos" aria-selected="false">Todos</button>
+              <button class="hub-tab" type="button" data-hub-section="settings" aria-selected="false">Settings</button>
+            </nav>
+            <section class="hub-section memo-section is-active" data-hub-section="memo" aria-hidden="false">
+              <header class="hub-section-header">
+                <strong>Memo</strong>
+              </header>
+              <textarea id="memoTextarea" class="memo-editor" spellcheck="false" placeholder="Write notes here..."></textarea>
+              <footer class="page-actions">
+                <span class="page-status" id="memoStatus"></span>
+                <button id="memoReload" type="button">Reload</button>
+                <button id="memoSave" type="button">Save</button>
+              </footer>
+            </section>
+            <section class="hub-section todos-section" data-hub-section="todos" aria-hidden="true">
+              <header class="hub-section-header">
+                <strong>Todos</strong>
+              </header>
+              <form class="inline-form" id="todoForm">
+                <input id="todoInput" type="text" autocomplete="off" placeholder="Add a todo..." />
+                <button type="submit">Add</button>
+              </form>
+              <section class="list-panel">
+                <strong>Todos</strong>
+                <div class="task-list" id="todoList"></div>
+              </section>
+              <section class="list-panel">
+                <strong>Reminders</strong>
+                <div class="task-list" id="reminderList"></div>
+              </section>
+            </section>
+            <section class="hub-section settings-section" data-hub-section="settings" aria-hidden="true">
+              <header class="hub-section-header">
+                <strong>Settings</strong>
+              </header>
+              <form class="settings-form" id="settingsForm">
+                <label>
+                  <span>Base URL</span>
+                  <input id="settingsBaseUrl" type="url" placeholder="https://api.openai.com/v1" />
+                </label>
+                <label>
+                  <span>Model</span>
+                  <input id="settingsModel" type="text" placeholder="gpt-4.1-mini" />
+                </label>
+                <label>
+                  <span>API Key</span>
+                  <input id="settingsApiKey" type="password" autocomplete="off" />
+                </label>
+                <label class="checkbox-row">
+                  <input id="settingsClearApiKey" type="checkbox" />
+                  <span>Clear saved API key</span>
+                </label>
+                <label>
+                  <span>Weather Location</span>
+                  <input id="settingsLocation" type="text" placeholder="Shanghai" />
+                </label>
+                <label>
+                  <span>System Prompt</span>
+                  <textarea id="settingsSystemPrompt" rows="4"></textarea>
+                </label>
+                <label class="checkbox-row">
+                  <input id="settingsClipboardCapture" type="checkbox" />
+                  <span>Auto-save clipboard</span>
+                </label>
+                <footer class="page-actions">
+                  <span class="page-status" id="settingsKeyState"></span>
+                  <span class="page-status" id="settingsStatus"></span>
+                  <button type="submit">Save</button>
+                </footer>
+              </form>
+            </section>
+          </section>
+        </section>
+      </section>
+      <button class="pet" id="pet" type="button" aria-label="Pet">
+        <span class="shadow"></span>
+        <span class="body">
+          <span class="ear ear-left"></span>
+          <span class="ear ear-right"></span>
+          <span class="face">
+            <span class="eye eye-left"></span>
+            <span class="eye eye-right"></span>
+            <span class="mouth"></span>
+            <span class="blush blush-left"></span>
+            <span class="blush blush-right"></span>
+          </span>
+          <span class="paw paw-left"></span>
+          <span class="paw paw-right"></span>
+        </span>
+      </button>
+      <section class="focus-status" id="focusStatus" aria-live="polite"></section>
+      <section class="stats" aria-label="Pet stats">
+        <span class="stat">
+          <span class="stat-label">Mood</span>
+          <span class="meter"><span id="moodMeter"></span></span>
+        </span>
+        <span class="stat">
+          <span class="stat-label">Energy</span>
+          <span class="meter"><span id="energyMeter"></span></span>
+        </span>
+      </section>
+    </main>
+    <script src="./renderer-app.js"></script>
+  </body>
+</html>
