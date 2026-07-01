@@ -4,7 +4,6 @@ contextBridge.exposeInMainWorld('petApi', {
   ready: () => ipcRenderer.invoke('renderer-ready'),
   setSkin: (skin) => ipcRenderer.invoke('set-skin', skin),
   setFocusState: (state) => ipcRenderer.invoke('set-focus-state', state),
-  setRemindersEnabled: (enabled) => ipcRenderer.invoke('set-reminders-enabled', enabled),
   setAssistantExpanded: (expanded) => ipcRenderer.invoke('set-assistant-expanded', expanded),
   appendMemo: (payload) => ipcRenderer.invoke('append-memo', payload),
   getMemoPath: () => ipcRenderer.invoke('get-memo-path'),

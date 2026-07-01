@@ -55,7 +55,6 @@ const PANEL_TITLES = {
   hub: 'Hub'
 };
 const SKIN_STORAGE_KEY = 'desktop-pet-skin';
-const REMINDERS_STORAGE_KEY = 'desktop-pet-reminders-enabled';
 const ASSISTANT_HISTORY_KEY = 'desktop-pet-assistant-history';
 const CUSTOM_REMINDERS_KEY = 'desktop-pet-custom-reminders';
 const TODO_STORAGE_KEY = 'desktop-pet-todos';
@@ -76,7 +75,6 @@ const state = {
   mode: 'idle',
   messageTimer: null,
   modeTimer: null,
-  remindersEnabled: true,
   firedReminderKeys: new Set(),
   focusTimer: null,
   focusKind: null,
@@ -175,13 +173,6 @@ function setSkin(skin) {
   document.body.dataset.skin = nextSkin;
   window.localStorage.setItem(SKIN_STORAGE_KEY, nextSkin);
   window.petApi?.setSkin(nextSkin);
-}
-
-function setRemindersEnabled(enabled) {
-  state.remindersEnabled = Boolean(enabled);
-  window.localStorage.setItem(REMINDERS_STORAGE_KEY, state.remindersEnabled ? '1' : '0');
-  window.petApi?.setRemindersEnabled(state.remindersEnabled);
-  say('reminder', state.remindersEnabled ? '每日提醒已开启。' : '每日提醒已关闭。');
 }
 
 function formatDuration(totalSeconds) {
@@ -648,9 +639,8 @@ function getFocusSummary() {
 }
 
 function getReminderSummary() {
-  const status = state.remindersEnabled ? '已开启' : '已关闭';
   const pending = state.customReminders.filter((reminder) => !reminder.fired).length;
-  return `每日提醒${status}。当前还有 ${pending} 个自定义提醒。你可以说“30分钟后提醒我喝水”。`;
+  return `每日提醒会一直开启。当前还有 ${pending} 个自定义提醒。你可以说“30分钟后提醒我喝水”。`;
 }
 
 async function saveAssistantNote(rawText) {
@@ -1060,8 +1050,6 @@ function checkCustomReminders(now) {
 }
 
 function checkDailyReminders(now) {
-  if (!state.remindersEnabled) return;
-
   const hourlyReminder = getHourlyMoveReminder(now);
   const reminders = hourlyReminder ? [...DAILY_REMINDERS, hourlyReminder] : DAILY_REMINDERS;
 
@@ -1321,21 +1309,6 @@ window.petApi?.onAction((action) => {
     return;
   }
 
-  if (action === 'reminders:on') {
-    setRemindersEnabled(true);
-    return;
-  }
-
-  if (action === 'reminders:off') {
-    setRemindersEnabled(false);
-    return;
-  }
-
-  if (action === 'reminder:test') {
-    showReminder('这是一条测试提醒。');
-    return;
-  }
-
   if (action === 'assistant:open') {
     openAssistant('chat');
     return;
@@ -1393,8 +1366,6 @@ loadAssistantHistory();
 state.customReminders = loadJsonStorage(CUSTOM_REMINDERS_KEY, []);
 state.todos = loadJsonStorage(TODO_STORAGE_KEY, []);
 setSkin(window.localStorage.getItem(SKIN_STORAGE_KEY));
-state.remindersEnabled = window.localStorage.getItem(REMINDERS_STORAGE_KEY) !== '0';
-window.petApi?.setRemindersEnabled(state.remindersEnabled);
 setMeters();
 renderTodos();
 renderReminders();

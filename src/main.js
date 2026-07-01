@@ -5,7 +5,6 @@ const { app, BrowserWindow, Menu, clipboard, ipcMain, screen } = require('electr
 let petWindow;
 let currentSkin = 'mint';
 let focusState = 'idle';
-let remindersEnabled = true;
 let clipboardCaptureEnabled = false;
 let clipboardTimer = null;
 let lastClipboardText = '';
@@ -551,24 +550,6 @@ function createContextMenu() {
       }))
     },
     {
-      label: 'Reminders',
-      submenu: [
-        {
-          label: 'Daily reminders',
-          type: 'checkbox',
-          checked: remindersEnabled,
-          click: (item) => {
-            remindersEnabled = item.checked;
-            petWindow?.webContents.send('pet-action', item.checked ? 'reminders:on' : 'reminders:off');
-          }
-        },
-        {
-          label: 'Test reminder',
-          click: () => petWindow?.webContents.send('pet-action', 'reminder:test')
-        }
-      ]
-    },
-    {
       label: 'Assistant',
       submenu: [
         {
@@ -742,10 +723,6 @@ ipcMain.handle('set-focus-state', (_event, state) => {
   if (['idle', 'focus', 'break', 'paused'].includes(state)) {
     focusState = state;
   }
-});
-
-ipcMain.handle('set-reminders-enabled', (_event, enabled) => {
-  remindersEnabled = Boolean(enabled);
 });
 
 ipcMain.handle('set-assistant-expanded', (_event, expanded) => {
