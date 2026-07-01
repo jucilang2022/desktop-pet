@@ -575,14 +575,6 @@ function createContextMenu() {
             setClipboardCapture(item.checked);
             petWindow?.webContents.send('pet-action', item.checked ? 'clipboard:on' : 'clipboard:off');
           }
-        },
-        {
-          label: 'Open memo in Hub',
-          click: () => petWindow?.webContents.send('pet-action', 'assistant:memo')
-        },
-        {
-          label: 'Open settings in Hub',
-          click: () => petWindow?.webContents.send('pet-action', 'assistant:settings')
         }
       ]
     },
@@ -592,16 +584,6 @@ function createContextMenu() {
       type: 'checkbox',
       checked: true,
       click: (item) => petWindow?.setAlwaysOnTop(item.checked, 'floating')
-    },
-    {
-      label: 'Center on screen',
-      click: () => {
-        const area = screen.getPrimaryDisplay().workArea;
-        petWindow?.setPosition(
-          area.x + Math.round((area.width - WINDOW_SIZE) / 2),
-          area.y + Math.round((area.height - WINDOW_SIZE) / 2)
-        );
-      }
     },
     { type: 'separator' },
     {
