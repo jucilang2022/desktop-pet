@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, clipboard, ipcMain, screen } = require('electron');
+const { spawn } = require('node:child_process');
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, screen } = require('electron');
+const { buildCodexArgs, describeCodexItem, getCodexItemText, isMissingCodexSessionError } = require('./codex-runtime');
 
 let petWindow;
 let currentSkin = 'mint';
@@ -8,6 +10,7 @@ let focusState = 'idle';
 let clipboardCaptureEnabled = false;
 let clipboardTimer = null;
 let lastClipboardText = '';
+let activeCodexRun = null;
 
 const WINDOW_SIZE = 156;
 const ASSISTANT_SIZE = { width: 560, height: 520 };
@@ -26,10 +29,17 @@ const SETTINGS_FILE = path.join(__dirname, '..', 'settings.json');
 const LOCAL_SETTINGS_FILE = path.join(__dirname, '..', 'settings.local.json');
 const DEFAULT_CHAT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_CHAT_MODEL = 'gpt-4.1-mini';
+const DEFAULT_ASSISTANT_MODE = 'deepseek';
+const DEFAULT_CODEX_SANDBOX = 'read-only';
+const DEFAULT_CODEX_WORKING_DIRECTORY = path.join(__dirname, '..');
 const DEFAULT_LOCATION = 'Shanghai';
 const CHAT_TIMEOUT_MS = 30 * 1000;
 const CHAT_HISTORY_LIMIT = 16;
+const CODEX_TIMEOUT_MS = 10 * 60 * 1000;
+const CODEX_STDERR_LIMIT = 4000;
 const TOOL_TIMEOUT_MS = 12 * 1000;
+const ASSISTANT_MODES = new Set(['deepseek', 'codex']);
+const CODEX_SANDBOXES = new Set(['read-only', 'workspace-write']);
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 const SKINS = [
   ['mint', 'Mint'],
@@ -147,10 +157,16 @@ function ensureLocalSettingsFile() {
   if (fs.existsSync(LOCAL_SETTINGS_FILE)) return;
 
   const template = {
+    assistantMode: DEFAULT_ASSISTANT_MODE,
     chat: {
       apiKey: '',
       model: DEFAULT_CHAT_MODEL,
       baseUrl: DEFAULT_CHAT_BASE_URL
+    },
+    codex: {
+      workingDirectory: DEFAULT_CODEX_WORKING_DIRECTORY,
+      sandbox: DEFAULT_CODEX_SANDBOX,
+      sessionId: ''
     },
     location: DEFAULT_LOCATION
   };
@@ -192,14 +208,35 @@ function getChatConfig() {
   return { apiKey, baseUrl, model, systemPrompt };
 }
 
+function normalizeAssistantMode(value) {
+  return ASSISTANT_MODES.has(value) ? value : DEFAULT_ASSISTANT_MODE;
+}
+
+function normalizeCodexSandbox(value) {
+  return CODEX_SANDBOXES.has(value) ? value : DEFAULT_CODEX_SANDBOX;
+}
+
+function getCodexConfig() {
+  const localSettings = readLocalSettings();
+  const codexSettings = localSettings.codex && typeof localSettings.codex === 'object' ? localSettings.codex : {};
+
+  return {
+    workingDirectory: path.resolve(String(codexSettings.workingDirectory || DEFAULT_CODEX_WORKING_DIRECTORY)),
+    sandbox: normalizeCodexSandbox(codexSettings.sandbox),
+    sessionId: String(codexSettings.sessionId || '').trim()
+  };
+}
+
 function getAppConfig() {
   ensureLocalSettingsFile();
   const settings = readSettings();
   const localSettings = readLocalSettings();
   const localChatSettings = localSettings.chat && typeof localSettings.chat === 'object' ? localSettings.chat : {};
+  const codexConfig = getCodexConfig();
 
   return {
     ok: true,
+    assistantMode: normalizeAssistantMode(localSettings.assistantMode),
     chat: {
       baseUrl: String(localChatSettings.baseUrl || DEFAULT_CHAT_BASE_URL),
       model: String(localChatSettings.model || DEFAULT_CHAT_MODEL),
@@ -208,6 +245,12 @@ function getAppConfig() {
           'You are the chat assistant inside a small desktop pet app. Reply in the user language. Be helpful, concise, and natural. Keep answers short unless the user asks for detail.'
       ),
       apiKeyConfigured: Boolean(localChatSettings.apiKey)
+    },
+    codex: {
+      workingDirectory: codexConfig.workingDirectory,
+      sandbox: codexConfig.sandbox,
+      hasSession: Boolean(codexConfig.sessionId),
+      running: Boolean(activeCodexRun)
     },
     location: String(localSettings.location || DEFAULT_LOCATION),
     clipboardCaptureEnabled: settings.clipboardCaptureEnabled === true
@@ -220,7 +263,9 @@ function saveAppConfig(payload) {
   try {
     const localSettings = readLocalSettings();
     const currentChat = localSettings.chat && typeof localSettings.chat === 'object' ? localSettings.chat : {};
+    const currentCodex = localSettings.codex && typeof localSettings.codex === 'object' ? localSettings.codex : {};
     const chatPayload = payload?.chat && typeof payload.chat === 'object' ? payload.chat : {};
+    const codexPayload = payload?.codex && typeof payload.codex === 'object' ? payload.codex : {};
     const nextChat = { ...currentChat };
     const baseUrl = String(chatPayload.baseUrl || '').trim();
     const model = String(chatPayload.model || '').trim();
@@ -239,9 +284,30 @@ function saveAppConfig(payload) {
       nextChat.apiKey = apiKey;
     }
 
+    const previousWorkingDirectory = path.resolve(String(currentCodex.workingDirectory || DEFAULT_CODEX_WORKING_DIRECTORY));
+    const previousSandbox = normalizeCodexSandbox(currentCodex.sandbox);
+    const nextWorkingDirectory = path.resolve(String(codexPayload.workingDirectory || previousWorkingDirectory));
+    const nextSandbox = normalizeCodexSandbox(codexPayload.sandbox || previousSandbox);
+    const codexContextChanged = nextWorkingDirectory !== previousWorkingDirectory || nextSandbox !== previousSandbox;
+    const directoryError = validateWorkingDirectory(nextWorkingDirectory);
+    if (directoryError) {
+      return { ok: false, error: directoryError };
+    }
+    if (activeCodexRun && codexContextChanged) {
+      return { ok: false, error: 'Stop the active Codex task before changing its project or access mode.' };
+    }
+    const nextCodex = {
+      ...currentCodex,
+      workingDirectory: nextWorkingDirectory,
+      sandbox: nextSandbox,
+      sessionId: codexContextChanged ? '' : String(currentCodex.sessionId || '')
+    };
+
     const nextLocalSettings = {
       ...localSettings,
+      assistantMode: normalizeAssistantMode(payload?.assistantMode || localSettings.assistantMode),
       chat: nextChat,
+      codex: nextCodex,
       location: String(payload?.location || '').trim() || DEFAULT_LOCATION
     };
 
@@ -471,6 +537,336 @@ async function requestAssistantChat(payload) {
   }
 }
 
+function getCodexExecutableCandidates() {
+  const candidates = [];
+  if (process.env.CODEX_PATH) {
+    candidates.push(process.env.CODEX_PATH);
+  }
+
+  if (process.platform !== 'win32') {
+    candidates.push('codex');
+    return candidates;
+  }
+
+  const platformPackage = process.arch === 'arm64' ? 'codex-win32-arm64' : 'codex-win32-x64';
+  const target = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+  const pathDirectories = String(process.env.PATH || '')
+    .split(path.delimiter)
+    .map((directory) => directory.trim().replace(/^"|"$/g, ''))
+    .filter(Boolean);
+
+  pathDirectories.forEach((directory) => {
+    candidates.push(path.join(directory, 'codex.exe'));
+    candidates.push(
+      path.join(
+        directory,
+        'node_modules',
+        '@openai',
+        'codex',
+        'node_modules',
+        '@openai',
+        platformPackage,
+        'vendor',
+        target,
+        'bin',
+        'codex.exe'
+      )
+    );
+  });
+  candidates.push('codex.exe');
+  return candidates;
+}
+
+function resolveCodexExecutable() {
+  const candidates = getCodexExecutableCandidates();
+  return candidates.find((candidate) => candidate === 'codex' || candidate === 'codex.exe' || fs.existsSync(candidate));
+}
+
+function validateWorkingDirectory(workingDirectory) {
+  try {
+    if (!fs.statSync(workingDirectory).isDirectory()) {
+      return 'The Codex working directory is not a folder.';
+    }
+    return '';
+  } catch {
+    return 'The Codex working directory does not exist.';
+  }
+}
+
+function persistCodexSession(sessionId) {
+  const localSettings = readLocalSettings();
+  const currentCodex = localSettings.codex && typeof localSettings.codex === 'object' ? localSettings.codex : {};
+  const nextLocalSettings = {
+    ...localSettings,
+    codex: {
+      ...currentCodex,
+      sessionId: String(sessionId || '')
+    }
+  };
+  fs.writeFileSync(LOCAL_SETTINGS_FILE, JSON.stringify(nextLocalSettings, null, 2), 'utf8');
+}
+
+function sendCodexEvent(sender, payload) {
+  if (!sender || sender.isDestroyed()) return;
+  sender.send('assistant-codex-event', payload);
+}
+
+function handleCodexJsonEvent(run, event) {
+  if (!event || typeof event !== 'object') return;
+
+  if (event.type === 'thread.started' && event.thread_id) {
+    run.sessionId = String(event.thread_id);
+    persistCodexSession(run.sessionId);
+    sendCodexEvent(run.sender, { runId: run.id, type: 'session', sessionId: run.sessionId });
+    return;
+  }
+
+  const item = event.item;
+  const itemText = getCodexItemText(item);
+  if ((event.type === 'item.updated' || event.type === 'item.completed') && item?.type === 'agent_message' && itemText) {
+    run.finalText = itemText;
+    sendCodexEvent(run.sender, { runId: run.id, type: 'message', text: itemText });
+    return;
+  }
+
+  if (event.type === 'item.updated' && item?.type === 'agent_message' && typeof event.delta === 'string') {
+    run.finalText += event.delta;
+    sendCodexEvent(run.sender, { runId: run.id, type: 'message', text: run.finalText });
+    return;
+  }
+
+  if (event.type === 'item.started' || event.type === 'item.completed') {
+    const activity = describeCodexItem(item, event.type === 'item.completed');
+    if (activity) {
+      sendCodexEvent(run.sender, { runId: run.id, type: 'activity', ...activity });
+    }
+    return;
+  }
+
+  if (event.type === 'turn.started') {
+    sendCodexEvent(run.sender, { runId: run.id, type: 'activity', phase: 'thinking', text: 'Codex is working...' });
+    return;
+  }
+
+  if (event.type === 'turn.completed') {
+    sendCodexEvent(run.sender, { runId: run.id, type: 'activity', phase: 'finishing', text: 'Finishing response...' });
+    return;
+  }
+
+  if (event.type === 'error') {
+    const message = String(event.message || event.error?.message || 'Codex reported an error.');
+    run.eventError = message;
+    sendCodexEvent(run.sender, { runId: run.id, type: 'error', text: message });
+  }
+}
+
+function requestCodexChat(event, payload) {
+  const prompt = String(payload?.prompt || '').trim();
+  if (!prompt) {
+    return Promise.resolve({ ok: false, error: 'Please type a message first.' });
+  }
+  if (activeCodexRun) {
+    return Promise.resolve({ ok: false, error: 'Codex is already running.' });
+  }
+
+  const config = getCodexConfig();
+  const directoryError = validateWorkingDirectory(config.workingDirectory);
+  if (directoryError) {
+    return Promise.resolve({ ok: false, error: directoryError });
+  }
+
+  const executable = resolveCodexExecutable();
+  if (!executable) {
+    return Promise.resolve({ ok: false, error: 'Codex CLI was not found. Install Codex or set CODEX_PATH, then restart the pet.' });
+  }
+
+  const runId = String(payload?.runId || `codex-${Date.now()}`);
+  const args = buildCodexArgs(config);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdoutBuffer = '';
+    const child = spawn(executable, args, {
+      cwd: config.workingDirectory,
+      env: process.env,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    const run = {
+      id: runId,
+      child,
+      sender: event.sender,
+      senderId: event.sender.id,
+      finalText: '',
+      eventError: '',
+      stderr: '',
+      stopped: false,
+      sessionId: config.sessionId
+    };
+    activeCodexRun = run;
+
+    const releaseRun = () => {
+      clearTimeout(run.timeout);
+      clearTimeout(run.forceKillTimer);
+      event.sender.removeListener('destroyed', run.handleSenderDestroyed);
+      if (activeCodexRun === run) activeCodexRun = null;
+    };
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      releaseRun();
+      resolve(result);
+    };
+
+    const stopRun = (message) => {
+      if (run.child.exitCode !== null) return;
+      run.stopped = true;
+      if (message) run.eventError = message;
+      run.child.kill();
+      run.forceKillTimer = setTimeout(() => {
+        if (run.child.exitCode === null) run.child.kill('SIGKILL');
+      }, 1500);
+    };
+
+    run.handleSenderDestroyed = () => stopRun('Codex stopped because the chat window closed.');
+    event.sender.once('destroyed', run.handleSenderDestroyed);
+
+    run.timeout = setTimeout(() => {
+      stopRun('Codex timed out after 10 minutes.');
+    }, CODEX_TIMEOUT_MS);
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdoutBuffer += chunk;
+      const lines = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = lines.pop() || '';
+      lines.forEach((line) => {
+        if (!line.trim()) return;
+        try {
+          handleCodexJsonEvent(run, JSON.parse(line));
+        } catch {
+          log(`codex emitted invalid JSON: ${line.slice(0, 240)}`);
+        }
+      });
+    });
+
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      run.stderr = `${run.stderr}${chunk}`.slice(-CODEX_STDERR_LIMIT);
+    });
+
+    child.on('error', (error) => {
+      log(`codex process error: ${error.message}`);
+      finish({ ok: false, error: `Could not start Codex. ${error.message}` });
+    });
+
+    child.on('close', (code) => {
+      if (stdoutBuffer.trim()) {
+        try {
+          handleCodexJsonEvent(run, JSON.parse(stdoutBuffer));
+        } catch {
+          log(`codex emitted invalid trailing JSON: ${stdoutBuffer.slice(0, 240)}`);
+        }
+      }
+
+      if (run.stopped) {
+        const error = run.eventError || 'Codex was stopped.';
+        sendCodexEvent(run.sender, { runId: run.id, type: 'stopped', text: error });
+        finish({ ok: false, stopped: true, error });
+        return;
+      }
+
+      if (code !== 0) {
+        const detail = run.eventError || run.stderr.trim() || `Codex exited with code ${code}.`;
+        if (
+          config.sessionId &&
+          payload?.sessionRecoveryAttempted !== true &&
+          !event.sender.isDestroyed() &&
+          isMissingCodexSessionError(detail)
+        ) {
+          settled = true;
+          releaseRun();
+          persistCodexSession('');
+          sendCodexEvent(run.sender, {
+            runId: run.id,
+            type: 'session-reset',
+            text: 'The saved Codex session expired. Starting a new session...'
+          });
+          requestCodexChat(event, { ...payload, sessionRecoveryAttempted: true }).then(resolve);
+          return;
+        }
+        log(`codex failed: ${detail.slice(0, 500)}`);
+        finish({ ok: false, error: detail.slice(0, 1200) });
+        return;
+      }
+
+      if (!run.finalText.trim()) {
+        finish({ ok: false, error: run.eventError || 'Codex completed without a final response.' });
+        return;
+      }
+
+      finish({ ok: true, text: run.finalText.trim(), sessionId: run.sessionId });
+    });
+
+    sendCodexEvent(run.sender, {
+      runId: run.id,
+      type: 'started',
+      resumed: Boolean(config.sessionId),
+      workingDirectory: config.workingDirectory,
+      sandbox: config.sandbox
+    });
+    child.stdin.end(prompt, 'utf8');
+  });
+}
+
+function stopCodexRun(senderId) {
+  if (!activeCodexRun || activeCodexRun.senderId !== senderId) {
+    return { ok: false, error: 'There is no active Codex task.' };
+  }
+
+  activeCodexRun.stopped = true;
+  const stopped = activeCodexRun.child.kill();
+  if (!stopped && activeCodexRun.child.exitCode === null) {
+    return { ok: false, error: 'Could not stop the active Codex task.' };
+  }
+  activeCodexRun.forceKillTimer = setTimeout(() => {
+    if (activeCodexRun?.senderId === senderId && activeCodexRun.child.exitCode === null) {
+      activeCodexRun.child.kill('SIGKILL');
+    }
+  }, 1500);
+  return { ok: true };
+}
+
+function resetCodexSession() {
+  if (activeCodexRun) {
+    return { ok: false, error: 'Stop the active Codex task before starting a new session.' };
+  }
+  persistCodexSession('');
+  return { ok: true };
+}
+
+function setAssistantModeSetting(mode) {
+  const assistantMode = normalizeAssistantMode(mode);
+  const localSettings = readLocalSettings();
+  fs.writeFileSync(LOCAL_SETTINGS_FILE, JSON.stringify({ ...localSettings, assistantMode }, null, 2), 'utf8');
+  return { ok: true, assistantMode };
+}
+
+async function selectCodexDirectory() {
+  const config = getCodexConfig();
+  const result = await dialog.showOpenDialog(petWindow || undefined, {
+    title: 'Select Codex project folder',
+    defaultPath: config.workingDirectory,
+    properties: ['openDirectory']
+  });
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return { ok: false, canceled: true };
+  }
+  return { ok: true, path: result.filePaths[0] };
+}
+
 function getPetAnchorForBounds(bounds) {
   if (bounds.width > WINDOW_SIZE || bounds.height > WINDOW_SIZE) {
     return EXPANDED_PET_ANCHOR;
@@ -559,6 +955,10 @@ function createContextMenu() {
         {
           label: 'Hub',
           click: () => petWindow?.webContents.send('pet-action', 'assistant:memo')
+        },
+        {
+          label: 'Companion progress',
+          click: () => petWindow?.webContents.send('pet-action', 'assistant:journey')
         },
         {
           label: 'Save current clipboard',
@@ -673,6 +1073,13 @@ app.on('window-all-closed', () => {
   }
 });
 
+app.on('before-quit', () => {
+  if (activeCodexRun) {
+    activeCodexRun.stopped = true;
+    activeCodexRun.child.kill();
+  }
+});
+
 ipcMain.handle('move-pet', (_event, direction) => {
   const moves = {
     left: [-STEP, 0],
@@ -739,6 +1146,26 @@ ipcMain.handle('set-clipboard-capture', (_event, enabled) => {
 
 ipcMain.handle('assistant-chat', (_event, payload) => {
   return requestAssistantChat(payload);
+});
+
+ipcMain.handle('assistant-codex', (event, payload) => {
+  return requestCodexChat(event, payload);
+});
+
+ipcMain.handle('assistant-codex-stop', (event) => {
+  return stopCodexRun(event.sender.id);
+});
+
+ipcMain.handle('assistant-codex-reset', () => {
+  return resetCodexSession();
+});
+
+ipcMain.handle('assistant-mode-set', (_event, mode) => {
+  return setAssistantModeSetting(mode);
+});
+
+ipcMain.handle('select-codex-directory', () => {
+  return selectCodexDirectory();
 });
 
 ipcMain.handle('assistant-time', () => {

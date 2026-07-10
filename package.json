@@ -6,7 +6,9 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "dev": "electron ."
+    "dev": "electron .",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer-app.js",
+    "test": "node --test --experimental-test-isolation=none"
   },
   "devDependencies": {
     "electron": "^42.5.1"

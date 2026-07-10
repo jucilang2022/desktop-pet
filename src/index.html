@@ -19,16 +19,29 @@
         </header>
         <section class="assistant-content">
           <section class="assistant-page is-active" data-page="chat" aria-hidden="false">
+            <section class="chat-toolbar" aria-label="Assistant mode">
+              <div class="assistant-mode-switch" role="group" aria-label="Assistant mode">
+                <button class="is-active" type="button" data-assistant-mode="deepseek" aria-pressed="true">DeepSeek</button>
+                <button type="button" data-assistant-mode="codex" aria-pressed="false">Codex</button>
+              </div>
+              <div class="codex-controls" id="codexControls" hidden>
+                <span class="codex-context" id="codexContext"></span>
+                <button id="codexNewSession" type="button" title="Start a new Codex session">New</button>
+              </div>
+              <span class="codex-activity" id="codexActivity" hidden></span>
+            </section>
             <section class="assistant-log" id="assistantLog" aria-live="polite"></section>
             <form class="assistant-form" id="assistantForm">
-              <input id="assistantInput" type="text" autocomplete="off" placeholder="Ask anything..." />
+              <textarea id="assistantInput" rows="1" autocomplete="off" placeholder="Ask anything..."></textarea>
               <button id="assistantSubmit" type="submit">Send</button>
+              <button class="assistant-stop" id="assistantStop" type="button" aria-label="Stop Codex" title="Stop Codex" hidden>&#9632;</button>
             </form>
           </section>
           <section class="assistant-page hub-page" data-page="hub" aria-hidden="true">
             <nav class="hub-tabs" aria-label="Hub pages">
               <button class="hub-tab is-active" type="button" data-hub-section="memo" aria-selected="true">Memo</button>
               <button class="hub-tab" type="button" data-hub-section="todos" aria-selected="false">Todos</button>
+              <button class="hub-tab" type="button" data-hub-section="journey" aria-selected="false">Companion</button>
               <button class="hub-tab" type="button" data-hub-section="settings" aria-selected="false">Settings</button>
             </nav>
             <section class="hub-section memo-section is-active" data-hub-section="memo" aria-hidden="false">
@@ -59,11 +72,42 @@
                 <div class="task-list" id="reminderList"></div>
               </section>
             </section>
+            <section class="hub-section journey-section" data-hub-section="journey" aria-hidden="true">
+              <header class="hub-section-header">
+                <strong>Companion</strong>
+                <span class="companion-title" id="companionTitle">Desk Buddy</span>
+              </header>
+              <section class="companion-level" aria-label="Companion level">
+                <div class="level-heading">
+                  <strong id="companionLevel">Level 1</strong>
+                  <span id="companionXp">0 / 40 XP</span>
+                </div>
+                <div class="level-track"><span id="companionProgress"></span></div>
+              </section>
+              <dl class="companion-metrics">
+                <div><dt>Focus today</dt><dd id="journeyFocus">0 min</dd></div>
+                <div><dt>Todos done</dt><dd id="journeyTodos">0</dd></div>
+                <div><dt>Codex tasks</dt><dd id="journeyCodex">0</dd></div>
+                <div><dt>Days together</dt><dd id="journeyDays">1</dd></div>
+              </dl>
+              <section class="journey-history">
+                <strong>Recent moments</strong>
+                <div class="journey-log" id="journeyLog"></div>
+              </section>
+            </section>
             <section class="hub-section settings-section" data-hub-section="settings" aria-hidden="true">
               <header class="hub-section-header">
                 <strong>Settings</strong>
               </header>
               <form class="settings-form" id="settingsForm">
+                <label>
+                  <span>Default Assistant</span>
+                  <select id="settingsAssistantMode">
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="codex">Codex</option>
+                  </select>
+                </label>
+                <strong class="settings-heading">DeepSeek</strong>
                 <label>
                   <span>Base URL</span>
                   <input id="settingsBaseUrl" type="url" placeholder="https://api.openai.com/v1" />
@@ -88,6 +132,21 @@
                   <span>System Prompt</span>
                   <textarea id="settingsSystemPrompt" rows="4"></textarea>
                 </label>
+                <strong class="settings-heading">Codex</strong>
+                <label>
+                  <span>Project Folder</span>
+                  <span class="input-action-row">
+                    <input id="settingsCodexDirectory" type="text" />
+                    <button id="settingsCodexBrowse" type="button">Browse</button>
+                  </span>
+                </label>
+                <label>
+                  <span>Project Access</span>
+                  <select id="settingsCodexSandbox">
+                    <option value="read-only">Read only</option>
+                    <option value="workspace-write">Allow project edits</option>
+                  </select>
+                </label>
                 <label class="checkbox-row">
                   <input id="settingsClipboardCapture" type="checkbox" />
                   <span>Auto-save clipboard</span>
@@ -104,6 +163,7 @@
       </section>
       <button class="pet" id="pet" type="button" aria-label="Pet">
         <span class="shadow"></span>
+        <span class="work-prop" aria-hidden="true"></span>
         <span class="body">
           <span class="ear ear-left"></span>
           <span class="ear ear-right"></span>

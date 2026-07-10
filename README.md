@@ -14,6 +14,10 @@ A small Electron desktop pet prototype.
 - Focus timer controls: 25 min, 50 min, 5 min break, pause/resume, reset
 - Daily reminders and hourly movement prompts
 - Work assistant chat panel backed by an OpenAI-compatible chat API
+- Codex work mode backed by the locally installed Codex CLI
+- Pet work behaviors for focus, breaks, Codex thinking, commands, file edits, success, and errors
+- Persistent pet mood, energy, focus timers, and companion progress across restarts
+- Companion levels and a daily activity history for focus sessions, completed todos, and Codex tasks
 - Local assistant tools for current time and weather
 - Chat commands for reminders, todos, memo, and settings
 - In-app memo editor and settings page
@@ -73,3 +77,31 @@ The chat panel handles common local actions before it calls the remote chat mode
 The API key is read only by Electron's main process. It is not exposed to the renderer page.
 
 Weather uses Open-Meteo without an API key. If the question does not name a city, the app uses `location` from `settings.local.json`.
+
+## Codex mode
+
+Codex mode uses the Codex CLI and its existing local login. Install and sign in to Codex before starting the pet:
+
+```powershell
+codex login status
+```
+
+Open the assistant and switch from `DeepSeek` to `Codex`. The Codex settings are available under `Hub > Settings`:
+
+- `Project Folder` sets the working directory passed to Codex.
+- `Read only` lets Codex inspect the project without modifying files.
+- `Allow project edits` gives Codex workspace-write access to the selected project.
+- `New` starts a fresh Codex session for the current project and access mode.
+- The stop button terminates the active Codex task.
+- Enter submits a task; Shift+Enter adds a new line to a longer task.
+
+Starting a new session clears the visible Codex conversation. If a saved Codex session expires, the pet automatically creates a replacement and retries the pending task once.
+
+The pet stores only the Codex session ID and project settings in `settings.local.json`. Authentication remains managed by the local Codex installation. The app never uses the dangerous sandbox-bypass option.
+
+## Checks
+
+```powershell
+npm run check
+npm test
+```

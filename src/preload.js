@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld('petApi', {
   saveConfig: (payload) => ipcRenderer.invoke('save-app-config', payload),
   setClipboardCapture: (enabled) => ipcRenderer.invoke('set-clipboard-capture', enabled),
   chat: (payload) => ipcRenderer.invoke('assistant-chat', payload),
+  codex: (payload) => ipcRenderer.invoke('assistant-codex', payload),
+  stopCodex: () => ipcRenderer.invoke('assistant-codex-stop'),
+  resetCodexSession: () => ipcRenderer.invoke('assistant-codex-reset'),
+  setAssistantMode: (mode) => ipcRenderer.invoke('assistant-mode-set', mode),
+  selectCodexDirectory: () => ipcRenderer.invoke('select-codex-directory'),
   getTime: () => ipcRenderer.invoke('assistant-time'),
   getWeather: (location) => ipcRenderer.invoke('assistant-weather', { location }),
   move: (direction) => ipcRenderer.invoke('move-pet', direction),
@@ -21,5 +26,10 @@ contextBridge.exposeInMainWorld('petApi', {
     const listener = (_event, action) => callback(action);
     ipcRenderer.on('pet-action', listener);
     return () => ipcRenderer.removeListener('pet-action', listener);
+  },
+  onCodexEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('assistant-codex-event', listener);
+    return () => ipcRenderer.removeListener('assistant-codex-event', listener);
   }
 });

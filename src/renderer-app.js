@@ -12,11 +12,18 @@ const hubTabs = [...document.querySelectorAll('.hub-tab')];
 const hubSections = [...document.querySelectorAll('.hub-section')];
 const memoSection = document.querySelector('.memo-section');
 const todosSection = document.querySelector('.todos-section');
+const journeySection = document.querySelector('.journey-section');
 const settingsSection = document.querySelector('.settings-section');
 const assistantForm = document.querySelector('#assistantForm');
 const assistantInput = document.querySelector('#assistantInput');
 const assistantSubmit = document.querySelector('#assistantSubmit');
+const assistantStop = document.querySelector('#assistantStop');
 const assistantLog = document.querySelector('#assistantLog');
+const assistantModeButtons = [...document.querySelectorAll('[data-assistant-mode]')];
+const codexControls = document.querySelector('#codexControls');
+const codexContext = document.querySelector('#codexContext');
+const codexActivity = document.querySelector('#codexActivity');
+const codexNewSession = document.querySelector('#codexNewSession');
 const memoTextarea = document.querySelector('#memoTextarea');
 const memoStatus = document.querySelector('#memoStatus');
 const memoSave = document.querySelector('#memoSave');
@@ -25,13 +32,26 @@ const todoForm = document.querySelector('#todoForm');
 const todoInput = document.querySelector('#todoInput');
 const todoList = document.querySelector('#todoList');
 const reminderList = document.querySelector('#reminderList');
+const companionTitle = document.querySelector('#companionTitle');
+const companionLevel = document.querySelector('#companionLevel');
+const companionXp = document.querySelector('#companionXp');
+const companionProgress = document.querySelector('#companionProgress');
+const journeyFocus = document.querySelector('#journeyFocus');
+const journeyTodos = document.querySelector('#journeyTodos');
+const journeyCodex = document.querySelector('#journeyCodex');
+const journeyDays = document.querySelector('#journeyDays');
+const journeyLog = document.querySelector('#journeyLog');
 const settingsForm = document.querySelector('#settingsForm');
+const settingsAssistantMode = document.querySelector('#settingsAssistantMode');
 const settingsBaseUrl = document.querySelector('#settingsBaseUrl');
 const settingsModel = document.querySelector('#settingsModel');
 const settingsApiKey = document.querySelector('#settingsApiKey');
 const settingsClearApiKey = document.querySelector('#settingsClearApiKey');
 const settingsLocation = document.querySelector('#settingsLocation');
 const settingsSystemPrompt = document.querySelector('#settingsSystemPrompt');
+const settingsCodexDirectory = document.querySelector('#settingsCodexDirectory');
+const settingsCodexBrowse = document.querySelector('#settingsCodexBrowse');
+const settingsCodexSandbox = document.querySelector('#settingsCodexSandbox');
 const settingsClipboardCapture = document.querySelector('#settingsClipboardCapture');
 const settingsKeyState = document.querySelector('#settingsKeyState');
 const settingsStatus = document.querySelector('#settingsStatus');
@@ -46,7 +66,10 @@ const messages = {
   skin: ['New look.', 'Skin changed.', 'Fresh fit.'],
   focus: ['Focus started.', 'Work time.', 'I am with you.'],
   break: ['Break time.', 'Stretch a bit.', 'Rest your eyes.'],
-  reminder: ['Reminder.', 'Time check.', 'Heads up.']
+  reminder: ['Reminder.', 'Time check.', 'Heads up.'],
+  codex: ['Working on it.', 'Reading the project.', 'Tiny keyboard, big task.'],
+  success: ['Task complete.', 'Nice work.', 'All done.'],
+  error: ['That needs another look.', 'Something went wrong.', 'Let us check it.']
 };
 
 const SKINS = new Set(['mint', 'calico', 'night', 'cotton', 'bot']);
@@ -58,8 +81,12 @@ const SKIN_STORAGE_KEY = 'desktop-pet-skin';
 const ASSISTANT_HISTORY_KEY = 'desktop-pet-assistant-history';
 const CUSTOM_REMINDERS_KEY = 'desktop-pet-custom-reminders';
 const TODO_STORAGE_KEY = 'desktop-pet-todos';
+const PET_STATE_KEY = 'desktop-pet-state-v1';
+const PET_STATE_VERSION = 1;
 const REMINDER_CHECK_MS = 1000;
 const FOCUS_TICK_MS = 1000;
+const STAT_DECAY_MS = 5 * 60 * 1000;
+const MAX_ACTIVITY_LOG = 40;
 const MAX_RELATIVE_REMINDER_MS = 14 * 24 * 60 * 60 * 1000;
 const DAILY_REMINDERS = [
   { id: 'morning', time: '10:30', text: '早上好。' },
@@ -73,6 +100,8 @@ const state = {
   mood: 72,
   energy: 86,
   mode: 'idle',
+  activity: 'idle',
+  transientMode: null,
   messageTimer: null,
   modeTimer: null,
   firedReminderKeys: new Set(),
@@ -80,9 +109,19 @@ const state = {
   focusKind: null,
   focusRemaining: 0,
   focusPaused: false,
+  focusEndAt: 0,
+  focusTotalSeconds: 0,
   assistantOpen: false,
   assistantBusy: false,
+  assistantMode: 'deepseek',
   assistantHistory: [],
+  codexConfig: {
+    workingDirectory: '',
+    sandbox: 'read-only',
+    hasSession: false
+  },
+  activeCodexRunId: null,
+  activeCodexMessage: null,
   dragPointerId: null,
   dragStartX: 0,
   dragStartY: 0,
@@ -95,7 +134,20 @@ const state = {
   memoLoaded: false,
   settingsLoaded: false,
   customReminders: [],
-  todos: []
+  todos: [],
+  growth: {
+    xp: 0,
+    focusMinutes: 0,
+    focusSessions: 0,
+    todosCompleted: 0,
+    codexTasks: 0,
+    daysTogether: 0,
+    streak: 0,
+    lastVisitDay: '',
+    today: { day: '', focusMinutes: 0, todosCompleted: 0, codexTasks: 0 }
+  },
+  activityLog: [],
+  lastDecayAt: Date.now()
 };
 
 function clamp(value, min = 0, max = 100) {
@@ -119,6 +171,15 @@ function saveJsonStorage(key, value) {
   window.localStorage.setItem(key, JSON.stringify(value));
 }
 
+function loadObjectStorage(key, fallback) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(key) || '');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function createId(prefix) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
@@ -126,6 +187,165 @@ function createId(prefix) {
 function setMeters() {
   moodMeter.style.width = `${state.mood}%`;
   energyMeter.style.width = `${state.energy}%`;
+}
+
+function getLevelDetails(xp = state.growth.xp) {
+  let level = 1;
+  let floor = 0;
+  let ceiling = 40;
+
+  while (xp >= ceiling) {
+    level += 1;
+    floor = ceiling;
+    ceiling += 40 + (level - 1) * 20;
+  }
+
+  return { level, floor, ceiling };
+}
+
+function getCompanionTitle(level) {
+  if (level >= 8) return 'Project Partner';
+  if (level >= 5) return 'Focus Keeper';
+  if (level >= 3) return 'Work Buddy';
+  return 'Desk Buddy';
+}
+
+function renderJourney() {
+  if (!journeySection) return;
+  const { level, floor, ceiling } = getLevelDetails();
+  const progress = ((state.growth.xp - floor) / Math.max(1, ceiling - floor)) * 100;
+  companionTitle.textContent = getCompanionTitle(level);
+  companionLevel.textContent = `Level ${level}`;
+  companionXp.textContent = `${state.growth.xp - floor} / ${ceiling - floor} XP`;
+  companionProgress.style.width = `${clamp(progress)}%`;
+  journeyFocus.textContent = `${state.growth.today.focusMinutes} min`;
+  journeyTodos.textContent = String(state.growth.today.todosCompleted);
+  journeyCodex.textContent = String(state.growth.today.codexTasks);
+  journeyDays.textContent = String(Math.max(1, state.growth.daysTogether));
+
+  journeyLog.replaceChildren();
+  const recent = state.activityLog.slice(-8).reverse();
+  if (recent.length === 0) {
+    renderEmptyList(journeyLog, 'Your shared moments will appear here.');
+    return;
+  }
+
+  recent.forEach((entry) => {
+    const row = document.createElement('div');
+    row.className = 'journey-entry';
+    const text = document.createElement('span');
+    text.textContent = entry.text;
+    const time = document.createElement('time');
+    time.dateTime = new Date(entry.at).toISOString();
+    time.textContent = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(new Date(entry.at));
+    row.append(text, time);
+    journeyLog.appendChild(row);
+  });
+}
+
+function persistPetState() {
+  const snapshot = {
+    version: PET_STATE_VERSION,
+    mood: state.mood,
+    energy: state.energy,
+    focus: {
+      kind: state.focusKind,
+      remaining: state.focusRemaining,
+      paused: state.focusPaused,
+      endAt: state.focusEndAt,
+      totalSeconds: state.focusTotalSeconds
+    },
+    growth: state.growth,
+    activityLog: state.activityLog.slice(-MAX_ACTIVITY_LOG),
+    lastDecayAt: state.lastDecayAt
+  };
+  window.localStorage.setItem(PET_STATE_KEY, JSON.stringify(snapshot));
+}
+
+function normalizeToday(value) {
+  const day = getDayKey(new Date());
+  if (!value || value.day !== day) {
+    return { day, focusMinutes: 0, todosCompleted: 0, codexTasks: 0 };
+  }
+  return {
+    day,
+    focusMinutes: Math.max(0, Number(value.focusMinutes) || 0),
+    todosCompleted: Math.max(0, Number(value.todosCompleted) || 0),
+    codexTasks: Math.max(0, Number(value.codexTasks) || 0)
+  };
+}
+
+function loadPetState() {
+  const snapshot = loadObjectStorage(PET_STATE_KEY, {});
+  const savedMood = Number(snapshot.mood);
+  const savedEnergy = Number(snapshot.energy);
+  state.mood = clamp(Number.isFinite(savedMood) ? savedMood : state.mood);
+  state.energy = clamp(Number.isFinite(savedEnergy) ? savedEnergy : state.energy);
+  state.lastDecayAt = Number(snapshot.lastDecayAt) || Date.now();
+
+  const growth = snapshot.growth && typeof snapshot.growth === 'object' ? snapshot.growth : {};
+  state.growth = {
+    xp: Math.max(0, Number(growth.xp) || 0),
+    focusMinutes: Math.max(0, Number(growth.focusMinutes) || 0),
+    focusSessions: Math.max(0, Number(growth.focusSessions) || 0),
+    todosCompleted: Math.max(0, Number(growth.todosCompleted) || 0),
+    codexTasks: Math.max(0, Number(growth.codexTasks) || 0),
+    daysTogether: Math.max(0, Number(growth.daysTogether) || 0),
+    streak: Math.max(0, Number(growth.streak) || 0),
+    lastVisitDay: String(growth.lastVisitDay || ''),
+    today: normalizeToday(growth.today)
+  };
+  state.activityLog = Array.isArray(snapshot.activityLog)
+    ? snapshot.activityLog
+        .filter((entry) => entry && typeof entry.text === 'string' && Number.isFinite(Number(entry.at)))
+        .map((entry) => ({ text: entry.text, at: Number(entry.at) }))
+        .slice(-MAX_ACTIVITY_LOG)
+    : [];
+
+  const focus = snapshot.focus && typeof snapshot.focus === 'object' ? snapshot.focus : {};
+  if (['focus', 'break'].includes(focus.kind)) {
+    state.focusKind = focus.kind;
+    state.focusPaused = focus.paused === true;
+    state.focusRemaining = Math.max(0, Number(focus.remaining) || 0);
+    state.focusEndAt = state.focusPaused ? 0 : Math.max(0, Number(focus.endAt) || 0);
+    state.focusTotalSeconds = Math.max(state.focusRemaining, Number(focus.totalSeconds) || 0);
+  }
+}
+
+function recordMoment(text) {
+  state.activityLog.push({ text: String(text), at: Date.now() });
+  state.activityLog = state.activityLog.slice(-MAX_ACTIVITY_LOG);
+  renderJourney();
+}
+
+function awardProgress({ xp = 0, focusMinutes = 0, todo = 0, codex = 0, moment = '' }) {
+  state.growth.xp += Math.max(0, Math.round(xp));
+  state.growth.focusMinutes += focusMinutes;
+  state.growth.todosCompleted += todo;
+  state.growth.codexTasks += codex;
+  state.growth.today.focusMinutes += focusMinutes;
+  state.growth.today.todosCompleted += todo;
+  state.growth.today.codexTasks += codex;
+  if (focusMinutes > 0) state.growth.focusSessions += 1;
+  if (moment) recordMoment(moment);
+  persistPetState();
+  renderJourney();
+}
+
+function registerDailyVisit() {
+  const today = getDayKey(new Date());
+  if (state.growth.lastVisitDay === today) return;
+
+  const previous = state.growth.lastVisitDay ? new Date(`${state.growth.lastVisitDay}T00:00:00`) : null;
+  const current = new Date(`${today}T00:00:00`);
+  const gap = previous ? Math.round((current - previous) / (24 * 60 * 60 * 1000)) : 0;
+  state.growth.streak = gap === 1 ? state.growth.streak + 1 : 1;
+  state.growth.daysTogether += 1;
+  state.growth.lastVisitDay = today;
+  state.growth.today = normalizeToday(null);
+  state.growth.xp += 2;
+  recordMoment(`Day ${state.growth.daysTogether} together`);
+  persistPetState();
 }
 
 function say(kind, explicitText) {
@@ -141,24 +361,55 @@ function say(kind, explicitText) {
   }, explicitText && explicitText.length > 14 ? 4200 : 2400);
 }
 
-function setMode(mode, duration = 1400) {
-  window.clearTimeout(state.modeTimer);
-  pet.classList.remove('is-happy', 'is-playing', 'is-walking', 'is-sleeping');
-  state.mode = mode;
+const BEHAVIOR_CLASSES = [
+  'is-happy',
+  'is-playing',
+  'is-walking',
+  'is-sleeping',
+  'is-focusing',
+  'is-resting',
+  'is-codex-thinking',
+  'is-codex-working',
+  'is-codex-success',
+  'is-codex-error'
+];
 
+function applyBehavior() {
+  pet.classList.remove(...BEHAVIOR_CLASSES);
+  const effectiveMode = state.transientMode || state.activity;
+  state.mode = effectiveMode;
   const className = {
     happy: 'is-happy',
     play: 'is-playing',
     walk: 'is-walking',
-    sleep: 'is-sleeping'
-  }[mode];
+    sleep: 'is-sleeping',
+    focus: 'is-focusing',
+    break: 'is-resting',
+    'codex-thinking': 'is-codex-thinking',
+    'codex-command': 'is-codex-working',
+    'codex-editing': 'is-codex-working',
+    'codex-tool': 'is-codex-working',
+    'codex-success': 'is-codex-success',
+    'codex-error': 'is-codex-error'
+  }[effectiveMode];
+  if (className) pet.classList.add(className);
+}
 
-  if (className) {
-    pet.classList.add(className);
-  }
+function setActivity(activity = 'idle') {
+  state.activity = activity;
+  applyBehavior();
+}
+
+function setMode(mode, duration = 1400) {
+  window.clearTimeout(state.modeTimer);
+  state.transientMode = mode === 'idle' ? null : mode;
+  applyBehavior();
 
   if (duration > 0 && mode !== 'sleep') {
-    state.modeTimer = window.setTimeout(() => setMode('idle', 0), duration);
+    state.modeTimer = window.setTimeout(() => {
+      state.transientMode = null;
+      applyBehavior();
+    }, duration);
   }
 }
 
@@ -166,6 +417,10 @@ function adjustStats({ mood = 0, energy = 0 }) {
   state.mood = clamp(state.mood + mood);
   state.energy = clamp(state.energy + energy);
   setMeters();
+  if (!state.activeCodexRunId && !state.focusKind && ['idle', 'sleep'].includes(state.activity)) {
+    restoreWorkActivity();
+  }
+  persistPetState();
 }
 
 function setSkin(skin) {
@@ -196,20 +451,56 @@ function saveAssistantHistory() {
   window.localStorage.setItem(ASSISTANT_HISTORY_KEY, JSON.stringify(recentHistory));
 }
 
+function clearAssistantHistory(provider) {
+  state.assistantHistory = state.assistantHistory.filter((message) => (message.provider || 'deepseek') !== provider);
+  saveAssistantHistory();
+  renderAssistantHistory();
+}
+
 function renderAssistantMessage(message) {
+  const provider = message.provider || 'deepseek';
+  if (provider !== state.assistantMode) return;
+
+  message.id ||= createId('message');
   const item = document.createElement('article');
   item.className = `assistant-message is-${message.role}`;
+  item.classList.toggle('is-error', message.isError === true);
+  item.dataset.messageId = message.id;
   item.textContent = message.text;
   assistantLog.appendChild(item);
   assistantLog.scrollTop = assistantLog.scrollHeight;
 }
 
-function addAssistantMessage(role, text) {
-  const message = { role, text, ts: Date.now() };
+function renderAssistantHistory() {
+  assistantLog.replaceChildren();
+  state.assistantHistory.forEach(renderAssistantMessage);
+}
+
+function addAssistantMessage(role, text, options = {}) {
+  const message = {
+    id: createId('message'),
+    role,
+    text,
+    ts: Date.now(),
+    provider: options.provider || state.assistantMode
+  };
   state.assistantHistory.push(message);
   renderAssistantMessage(message);
   saveAssistantHistory();
   return message;
+}
+
+function updateAssistantMessage(message, text, isError = false) {
+  if (!message) return;
+  message.text = String(text || '');
+  message.isError = Boolean(isError);
+  const item = assistantLog.querySelector(`[data-message-id="${message.id}"]`);
+  if (item) {
+    item.textContent = message.text;
+    item.classList.toggle('is-error', message.isError);
+    assistantLog.scrollTop = assistantLog.scrollHeight;
+  }
+  saveAssistantHistory();
 }
 
 function removeAssistantMessage(message) {
@@ -219,20 +510,15 @@ function removeAssistantMessage(message) {
     saveAssistantHistory();
   }
 
-  const lastItem = assistantLog.lastElementChild;
-  if (lastItem?.textContent === message.text) {
-    lastItem.remove();
-    return;
-  }
-
-  assistantLog.replaceChildren();
-  state.assistantHistory.forEach(renderAssistantMessage);
+  renderAssistantHistory();
 }
 
 function loadAssistantHistory() {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(ASSISTANT_HISTORY_KEY) || '[]');
-    state.assistantHistory = Array.isArray(parsed) ? parsed.slice(-24) : [];
+    state.assistantHistory = Array.isArray(parsed)
+      ? parsed.slice(-24).map((message) => ({ ...message, id: message.id || createId('message'), provider: message.provider || 'deepseek' }))
+      : [];
   } catch {
     state.assistantHistory = [];
   }
@@ -250,7 +536,6 @@ function loadAssistantHistory() {
   });
   saveAssistantHistory();
 
-  assistantLog.replaceChildren();
   if (state.assistantHistory.length === 0) {
     const welcomeMessage = addAssistantMessage(
       'assistant',
@@ -261,7 +546,7 @@ function loadAssistantHistory() {
     return;
   }
 
-  state.assistantHistory.forEach(renderAssistantMessage);
+  renderAssistantHistory();
 }
 
 function saveCustomReminders() {
@@ -276,6 +561,24 @@ function saveTodos() {
   state.todos = state.todos.slice(-120);
   saveJsonStorage(TODO_STORAGE_KEY, state.todos);
   renderTodos();
+}
+
+function loadTodos() {
+  return loadJsonStorage(TODO_STORAGE_KEY, [])
+    .filter((todo) => todo && typeof todo.text === 'string' && todo.text.trim())
+    .map((todo) => {
+      const done = todo.done === true;
+      const completedAt = Number(todo.completedAt) || null;
+      return {
+        ...todo,
+        id: String(todo.id || createId('todo')),
+        text: todo.text.trim(),
+        done,
+        completedAt: done ? completedAt : null,
+        rewardedAt: Number(todo.rewardedAt) || (done ? completedAt || 1 : null)
+      };
+    })
+    .slice(-120);
 }
 
 function renderEmptyList(target, text) {
@@ -370,6 +673,7 @@ function addTodo(text) {
     id: createId('todo'),
     text: cleanText,
     done: false,
+    rewardedAt: null,
     createdAt: Date.now()
   };
   state.todos.unshift(todo);
@@ -430,6 +734,61 @@ async function saveMemoPage() {
   setStatus(memoStatus, result?.error || 'Could not save memo.', true);
 }
 
+function setCodexActivity(text = '', isError = false) {
+  codexActivity.textContent = text;
+  codexActivity.hidden = !text;
+  codexActivity.classList.toggle('is-error', Boolean(isError));
+}
+
+function updateCodexContext() {
+  const workingDirectory = state.codexConfig.workingDirectory || 'No project folder';
+  const parts = workingDirectory.split(/[\\/]/).filter(Boolean);
+  const folderName = parts.at(-1) || workingDirectory;
+  const access = state.codexConfig.sandbox === 'workspace-write' ? 'Can edit' : 'Read only';
+  const session = state.codexConfig.hasSession ? 'Session active' : 'New session';
+  codexContext.textContent = `${folderName} | ${access} | ${session}`;
+  codexContext.title = workingDirectory;
+}
+
+function applyAppConfig(config) {
+  state.codexConfig = {
+    workingDirectory: config.codex?.workingDirectory || '',
+    sandbox: config.codex?.sandbox || 'read-only',
+    hasSession: config.codex?.hasSession === true
+  };
+  updateCodexContext();
+}
+
+async function setAssistantMode(mode, persist = true) {
+  if (state.assistantBusy) return;
+  const nextMode = mode === 'codex' ? 'codex' : 'deepseek';
+  state.assistantMode = nextMode;
+  assistantModeButtons.forEach((button) => {
+    const active = button.dataset.assistantMode === nextMode;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  codexControls.hidden = nextMode !== 'codex';
+  assistantInput.placeholder = nextMode === 'codex' ? 'Ask Codex about this project...' : 'Ask anything...';
+  setCodexActivity();
+  renderAssistantHistory();
+  updateCodexContext();
+
+  if (persist) {
+    const result = await window.petApi?.setAssistantMode(nextMode);
+    if (!result?.ok) {
+      setCodexActivity(result?.error || 'Could not save assistant mode.', true);
+    }
+  }
+}
+
+async function initializeAssistantConfig() {
+  const config = await window.petApi?.getConfig();
+  if (!config?.ok) return;
+  applyAppConfig(config);
+  await setAssistantMode(config.assistantMode, false);
+}
+
 async function loadSettingsPage(force = false) {
   if (!force && state.settingsLoaded) return;
 
@@ -440,6 +799,7 @@ async function loadSettingsPage(force = false) {
     return;
   }
 
+  settingsAssistantMode.value = config.assistantMode || 'deepseek';
   settingsBaseUrl.value = config.chat?.baseUrl || '';
   settingsModel.value = config.chat?.model || '';
   settingsApiKey.value = '';
@@ -447,8 +807,11 @@ async function loadSettingsPage(force = false) {
   settingsClearApiKey.checked = false;
   settingsLocation.value = config.location || '';
   settingsSystemPrompt.value = config.chat?.systemPrompt || '';
+  settingsCodexDirectory.value = config.codex?.workingDirectory || '';
+  settingsCodexSandbox.value = config.codex?.sandbox || 'read-only';
   settingsClipboardCapture.checked = config.clipboardCaptureEnabled === true;
   settingsKeyState.textContent = config.chat?.apiKeyConfigured ? 'API key configured' : 'No API key saved';
+  applyAppConfig(config);
   state.settingsLoaded = true;
   setStatus(settingsStatus, 'Settings loaded.');
 }
@@ -457,12 +820,17 @@ async function saveSettingsPage(event) {
   event.preventDefault();
   setStatus(settingsStatus, 'Saving...');
   const result = await window.petApi?.saveConfig({
+    assistantMode: settingsAssistantMode.value,
     chat: {
       baseUrl: settingsBaseUrl.value,
       model: settingsModel.value,
       apiKey: settingsApiKey.value,
       clearApiKey: settingsClearApiKey.checked,
       systemPrompt: settingsSystemPrompt.value
+    },
+    codex: {
+      workingDirectory: settingsCodexDirectory.value,
+      sandbox: settingsCodexSandbox.value
     },
     location: settingsLocation.value,
     clipboardCaptureEnabled: settingsClipboardCapture.checked
@@ -475,7 +843,15 @@ async function saveSettingsPage(event) {
 
   state.settingsLoaded = false;
   await loadSettingsPage(true);
+  await setAssistantMode(result.assistantMode, false);
   say('reminder', 'Settings saved.');
+}
+
+async function browseCodexDirectory() {
+  const result = await window.petApi?.selectCodexDirectory();
+  if (result?.ok && result.path) {
+    settingsCodexDirectory.value = result.path;
+  }
 }
 
 function focusAssistantPage() {
@@ -491,7 +867,7 @@ function focusAssistantPage() {
 }
 
 function setHubSection(section = 'memo') {
-  const nextSection = ['memo', 'todos', 'settings'].includes(section) ? section : 'memo';
+  const nextSection = ['memo', 'todos', 'journey', 'settings'].includes(section) ? section : 'memo';
   state.activeHubSection = nextSection;
 
   hubTabs.forEach((tab) => {
@@ -510,6 +886,8 @@ function setHubSection(section = 'memo') {
   } else if (nextSection === 'todos') {
     renderTodos();
     renderReminders();
+  } else if (nextSection === 'journey') {
+    renderJourney();
   } else if (nextSection === 'settings') {
     loadSettingsPage();
   }
@@ -655,6 +1033,7 @@ async function saveAssistantNote(rawText) {
 function getRemoteChatMessages() {
   return state.assistantHistory
     .filter((message) => ['user', 'assistant'].includes(message.role))
+    .filter((message) => (message.provider || 'deepseek') === 'deepseek')
     .filter((message) => !message.localOnly)
     .map((message) => ({ role: message.role, content: message.text }));
 }
@@ -662,9 +1041,15 @@ function getRemoteChatMessages() {
 function setAssistantBusy(busy) {
   state.assistantBusy = Boolean(busy);
   assistantInput.disabled = state.assistantBusy;
+  assistantModeButtons.forEach((button) => {
+    button.disabled = state.assistantBusy;
+  });
+  codexNewSession.disabled = state.assistantBusy;
   if (assistantSubmit) {
     assistantSubmit.disabled = state.assistantBusy;
+    assistantSubmit.hidden = state.assistantBusy && state.assistantMode === 'codex';
   }
+  assistantStop.hidden = !(state.assistantBusy && state.assistantMode === 'codex');
 }
 
 function parseNumberToken(token) {
@@ -847,6 +1232,7 @@ function getLocalAssistantIntent(text) {
   if (normalized.includes('focus') || /番茄|专注/.test(text)) return 'focus';
   if (normalized.includes('todo') || /待办|任务/.test(text)) return 'todos';
   if (normalized.includes('memo') || normalized.includes('clipboard') || /备忘录|备忘|剪贴板/.test(text)) return 'memo';
+  if (normalized.includes('companion') || normalized.includes('progress') || /陪伴|成长|等级|经验/.test(text)) return 'journey';
   if (normalized.includes('remind') || /提醒/.test(text)) return 'reminder';
   if (normalized.includes('help') || /帮助|能做什么/.test(text)) return 'help';
 
@@ -875,6 +1261,122 @@ function formatWeatherReply(result) {
   }
 
   return `${result.location} 当前天气：${result.description}，气温 ${result.temperature}，体感 ${result.apparentTemperature}，湿度 ${result.humidity}，风速 ${result.windSpeed}。`;
+}
+
+function restoreWorkActivity() {
+  if (state.focusKind) {
+    setActivity(state.focusKind);
+  } else {
+    setActivity(state.energy < 18 ? 'sleep' : 'idle');
+  }
+}
+
+function setCodexPhase(phase = 'thinking') {
+  const activity = {
+    thinking: 'codex-thinking',
+    command: 'codex-command',
+    editing: 'codex-editing',
+    tool: 'codex-tool',
+    searching: 'codex-thinking',
+    finishing: 'codex-thinking'
+  }[phase] || 'codex-thinking';
+  setActivity(activity);
+}
+
+function handleCodexEvent(event) {
+  if (!event || event.runId !== state.activeCodexRunId) return;
+
+  if (event.type === 'started') {
+    setCodexActivity(event.resumed ? 'Continuing Codex session...' : 'Starting Codex session...');
+    setCodexPhase('thinking');
+    say('codex');
+    return;
+  }
+  if (event.type === 'session') {
+    state.codexConfig.hasSession = true;
+    updateCodexContext();
+    return;
+  }
+  if (event.type === 'session-reset') {
+    state.codexConfig.hasSession = false;
+    updateCodexContext();
+    setCodexActivity(event.text || 'Starting a new Codex session...');
+    setCodexPhase('thinking');
+    return;
+  }
+  if (event.type === 'message') {
+    updateAssistantMessage(state.activeCodexMessage, event.text);
+    return;
+  }
+  if (event.type === 'activity') {
+    setCodexActivity(event.text);
+    setCodexPhase(event.phase);
+    return;
+  }
+  if (event.type === 'error') {
+    setCodexActivity(event.text, true);
+    setActivity('codex-error');
+    say('error', 'Codex needs attention.');
+    return;
+  }
+  if (event.type === 'stopped') {
+    setCodexActivity(event.text || 'Codex stopped.', true);
+    restoreWorkActivity();
+  }
+}
+
+async function runCodexAssistant(prompt) {
+  const runId = createId('codex-run');
+  state.activeCodexRunId = runId;
+  const result = await window.petApi?.codex({ prompt, runId });
+
+  if (result?.ok) {
+    state.codexConfig.hasSession = Boolean(result.sessionId || state.codexConfig.hasSession);
+    updateCodexContext();
+    setCodexActivity();
+    setActivity('codex-success');
+    adjustStats({ mood: 5, energy: -1 });
+    awardProgress({ xp: 10, codex: 1, moment: 'Finished a Codex task together' });
+    say('success', 'Codex task complete.');
+    window.setTimeout(restoreWorkActivity, 1800);
+    return { text: result.text, localOnly: false, reusePending: true };
+  }
+
+  const error = result?.stopped ? 'Codex stopped.' : result?.error || 'Codex is unavailable.';
+  setCodexActivity(error, true);
+  if (!result?.stopped) {
+    setActivity('codex-error');
+    say('error', 'Codex needs attention.');
+    window.setTimeout(restoreWorkActivity, 2200);
+  } else {
+    restoreWorkActivity();
+  }
+  return { text: error, localOnly: true, reusePending: true, isError: true };
+}
+
+async function stopActiveCodex() {
+  if (!state.activeCodexRunId) return;
+  setCodexActivity('Stopping Codex...');
+  const result = await window.petApi?.stopCodex();
+  if (!result?.ok) {
+    setCodexActivity(result?.error || 'Could not stop Codex.', true);
+  }
+}
+
+async function startNewCodexSession() {
+  if (state.assistantBusy) return;
+  const result = await window.petApi?.resetCodexSession();
+  if (!result?.ok) {
+    setCodexActivity(result?.error || 'Could not start a new session.', true);
+    return;
+  }
+  state.codexConfig.hasSession = false;
+  clearAssistantHistory('codex');
+  updateCodexContext();
+  setCodexActivity('New Codex session ready.');
+  window.setTimeout(() => {
+    if (!state.assistantBusy) setCodexActivity();
+  }, 1600);
 }
 
 async function generateAssistantReply(input) {
@@ -925,6 +1427,15 @@ async function generateAssistantReply(input) {
     return { text: `已打开 Hub 里的待办。当前有 ${state.todos.filter((todo) => !todo.done).length} 个未完成待办。`, localOnly: true };
   }
 
+  if (intent === 'journey') {
+    const { level } = getLevelDetails();
+    openAssistant('hub', 'journey');
+    return {
+      text: `已打开陪伴记录。现在是 ${getCompanionTitle(level)}，Level ${level}，我们已经一起度过 ${Math.max(1, state.growth.daysTogether)} 天。`,
+      localOnly: true
+    };
+  }
+
   if (intent === 'settings') {
     openAssistant('hub', 'settings');
     return { text: '已打开 Hub 里的设置。', localOnly: true };
@@ -932,9 +1443,13 @@ async function generateAssistantReply(input) {
 
   if (intent === 'help') {
     return {
-      text: '你可以正常聊天，也可以直接说：30分钟后提醒我喝水、添加待办 买牛奶、note: 会议纪要、打开备忘录、打开设置。',
+      text: '你可以正常聊天，也可以直接说：30分钟后提醒我喝水、添加待办 买牛奶、note: 会议纪要、打开陪伴记录、打开设置。',
       localOnly: true
     };
+  }
+
+  if (state.assistantMode === 'codex') {
+    return runCodexAssistant(text);
   }
 
   const result = await window.petApi?.chat({ messages: getRemoteChatMessages() });
@@ -956,6 +1471,7 @@ async function submitAssistantMessage(event) {
   if (!text) return;
 
   assistantInput.value = '';
+  resizeAssistantInput();
   const localIntent = getLocalAssistantIntent(text);
   const userMessage = addAssistantMessage('user', text);
   if (localIntent) {
@@ -966,27 +1482,57 @@ async function submitAssistantMessage(event) {
   setAssistantBusy(true);
   const pendingMessage = addAssistantMessage('assistant', 'Thinking...');
   pendingMessage.localOnly = true;
+  if (state.assistantMode === 'codex' && !localIntent) {
+    state.activeCodexMessage = pendingMessage;
+  }
   saveAssistantHistory();
 
   try {
     const reply = await generateAssistantReply(text);
-    removeAssistantMessage(pendingMessage);
-    const assistantMessage = addAssistantMessage('assistant', reply.text);
-    if (reply.localOnly) {
-      assistantMessage.localOnly = true;
+    if (reply.reusePending) {
+      updateAssistantMessage(pendingMessage, reply.text, reply.isError);
+      pendingMessage.localOnly = Boolean(reply.localOnly);
       saveAssistantHistory();
+    } else {
+      removeAssistantMessage(pendingMessage);
+      const assistantMessage = addAssistantMessage('assistant', reply.text);
+      if (reply.localOnly) {
+        assistantMessage.localOnly = true;
+        saveAssistantHistory();
+      }
     }
   } catch (error) {
-    removeAssistantMessage(pendingMessage);
-    const errorMessage = addAssistantMessage('assistant', `Chat failed. ${error.message}`);
-    errorMessage.localOnly = true;
-    saveAssistantHistory();
+    if (state.activeCodexMessage === pendingMessage) {
+      updateAssistantMessage(pendingMessage, `Codex failed. ${error.message}`, true);
+      pendingMessage.localOnly = true;
+      setActivity('codex-error');
+      say('error', 'Codex needs attention.');
+      window.setTimeout(restoreWorkActivity, 2200);
+    } else {
+      removeAssistantMessage(pendingMessage);
+      const errorMessage = addAssistantMessage('assistant', `Chat failed. ${error.message}`);
+      errorMessage.localOnly = true;
+      saveAssistantHistory();
+    }
   } finally {
+    state.activeCodexRunId = null;
+    state.activeCodexMessage = null;
     setAssistantBusy(false);
     if (state.activePage === 'chat') {
       assistantInput.focus();
     }
   }
+}
+
+function resizeAssistantInput() {
+  assistantInput.style.height = '32px';
+  assistantInput.style.height = `${Math.min(96, Math.max(32, assistantInput.scrollHeight))}px`;
+}
+
+function handleAssistantInputKeydown(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  assistantForm.requestSubmit();
 }
 
 function getDayKey(date) {
@@ -1090,7 +1636,15 @@ function syncFocusState() {
     nextState = 'break';
   }
   window.petApi?.setFocusState(nextState);
+  if (!state.activeCodexRunId) {
+    if (state.focusKind) {
+      setActivity(state.focusKind);
+    } else {
+      restoreWorkActivity();
+    }
+  }
   updateFocusStatus();
+  persistPetState();
 }
 
 function clearFocusTimer() {
@@ -1100,14 +1654,22 @@ function clearFocusTimer() {
 
 function finishFocusTimer() {
   const finishedKind = state.focusKind;
+  const completedMinutes = Math.max(1, Math.round(state.focusTotalSeconds / 60));
   clearFocusTimer();
   state.focusKind = null;
   state.focusRemaining = 0;
   state.focusPaused = false;
+  state.focusEndAt = 0;
+  state.focusTotalSeconds = 0;
   syncFocusState();
 
   if (finishedKind === 'focus') {
     adjustStats({ mood: 10, energy: -4 });
+    awardProgress({
+      xp: Math.max(8, Math.round(completedMinutes / 2)),
+      focusMinutes: completedMinutes,
+      moment: `Completed ${completedMinutes} minutes of focus`
+    });
     setMode('happy', 1100);
     say('break', '专注结束，该休息了。');
   } else {
@@ -1127,20 +1689,23 @@ function showFocusStatus() {
 function tickFocusTimer() {
   if (!state.focusKind || state.focusPaused) return;
 
-  state.focusRemaining -= 1;
+  state.focusRemaining = Math.max(0, Math.ceil((state.focusEndAt - Date.now()) / 1000));
   if (state.focusRemaining <= 0) {
     finishFocusTimer();
     return;
   }
 
   updateFocusStatus();
+  persistPetState();
 }
 
 function startFocusTimer(kind, minutes) {
   clearFocusTimer();
   state.focusKind = kind;
   state.focusRemaining = minutes * 60;
+  state.focusTotalSeconds = state.focusRemaining;
   state.focusPaused = false;
+  state.focusEndAt = Date.now() + state.focusRemaining * 1000;
   syncFocusState();
   setMode(kind === 'focus' ? 'idle' : 'happy', 900);
   showFocusStatus();
@@ -1153,7 +1718,14 @@ function toggleFocusPause() {
     return;
   }
 
-  state.focusPaused = !state.focusPaused;
+  if (state.focusPaused) {
+    state.focusPaused = false;
+    state.focusEndAt = Date.now() + state.focusRemaining * 1000;
+  } else {
+    state.focusRemaining = Math.max(0, Math.ceil((state.focusEndAt - Date.now()) / 1000));
+    state.focusPaused = true;
+    state.focusEndAt = 0;
+  }
   syncFocusState();
   say('focus', state.focusPaused ? `Paused ${formatDuration(state.focusRemaining)}` : `Resume ${formatDuration(state.focusRemaining)}`);
 }
@@ -1163,8 +1735,29 @@ function resetFocusTimer() {
   state.focusKind = null;
   state.focusRemaining = 0;
   state.focusPaused = false;
+  state.focusEndAt = 0;
+  state.focusTotalSeconds = 0;
   syncFocusState();
   say('focus', 'Focus reset.');
+}
+
+function restoreFocusTimer() {
+  if (!state.focusKind) {
+    syncFocusState();
+    return 'idle';
+  }
+
+  if (!state.focusPaused) {
+    state.focusRemaining = Math.max(0, Math.ceil((state.focusEndAt - Date.now()) / 1000));
+  }
+  if (state.focusRemaining <= 0) {
+    finishFocusTimer();
+    return 'finished';
+  }
+
+  syncFocusState();
+  state.focusTimer = window.setInterval(tickFocusTimer, FOCUS_TICK_MS);
+  return 'active';
 }
 
 function handleFocusAction(action) {
@@ -1236,6 +1829,22 @@ function handleKeyboard(event) {
   window.petApi?.move(moves[event.key]);
 }
 
+function applyElapsedStatDecay() {
+  const now = Date.now();
+  const elapsedSteps = Math.min(6, Math.floor((now - state.lastDecayAt) / STAT_DECAY_MS));
+  state.lastDecayAt = now;
+  if (elapsedSteps <= 0) {
+    persistPetState();
+    return;
+  }
+
+  state.mood = clamp(state.mood - Math.ceil(elapsedSteps / 2));
+  state.energy = clamp(state.energy - elapsedSteps);
+  setMeters();
+  restoreWorkActivity();
+  persistPetState();
+}
+
 pet.addEventListener('pointerdown', beginPetDrag);
 pet.addEventListener('pointermove', movePetDrag);
 pet.addEventListener('pointerup', endPetDrag);
@@ -1246,11 +1855,19 @@ window.addEventListener('keydown', handleKeyboard);
 hubTabs.forEach((tab) => {
   tab.addEventListener('click', () => setHubSection(tab.dataset.hubSection));
 });
+assistantModeButtons.forEach((button) => {
+  button.addEventListener('click', () => setAssistantMode(button.dataset.assistantMode));
+});
 assistantForm.addEventListener('submit', submitAssistantMessage);
+assistantInput.addEventListener('input', resizeAssistantInput);
+assistantInput.addEventListener('keydown', handleAssistantInputKeydown);
+assistantStop.addEventListener('click', stopActiveCodex);
+codexNewSession.addEventListener('click', startNewCodexSession);
 assistantClose.addEventListener('click', closeAssistant);
 memoSave.addEventListener('click', saveMemoPage);
 memoReload.addEventListener('click', () => loadMemoPage(true));
 settingsForm.addEventListener('submit', saveSettingsPage);
+settingsCodexBrowse.addEventListener('click', browseCodexDirectory);
 
 todoForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1268,10 +1885,15 @@ todoList.addEventListener('click', (event) => {
   if (!todo) return;
 
   if (button.dataset.action === 'toggle-todo') {
-    todo.done = !todo.done;
-    todo.completedAt = todo.done ? Date.now() : null;
-    if (todo.done) {
+    const markingDone = !todo.done;
+    todo.done = markingDone;
+    todo.completedAt = markingDone ? Date.now() : null;
+    if (markingDone && !todo.rewardedAt) {
+      todo.rewardedAt = todo.completedAt;
       adjustStats({ mood: 6, energy: 1 });
+      awardProgress({ xp: 5, todo: 1, moment: `Completed todo: ${todo.text}` });
+    }
+    if (markingDone) {
       setMode('happy', 650);
       say('reminder', 'Done.');
     }
@@ -1324,6 +1946,11 @@ window.petApi?.onAction((action) => {
     return;
   }
 
+  if (action === 'assistant:journey') {
+    openAssistant('hub', 'journey');
+    return;
+  }
+
   if (action === 'assistant:settings') {
     openAssistant('hub', 'settings');
     return;
@@ -1362,25 +1989,41 @@ window.petApi?.onAction((action) => {
   handlers[action]?.();
 });
 
+window.petApi?.onCodexEvent(handleCodexEvent);
+
 loadAssistantHistory();
+initializeAssistantConfig();
 state.customReminders = loadJsonStorage(CUSTOM_REMINDERS_KEY, []);
-state.todos = loadJsonStorage(TODO_STORAGE_KEY, []);
+state.todos = loadTodos();
+loadPetState();
+registerDailyVisit();
+applyElapsedStatDecay();
 setSkin(window.localStorage.getItem(SKIN_STORAGE_KEY));
 setMeters();
 renderTodos();
 renderReminders();
+renderJourney();
+const restoredFocus = restoreFocusTimer();
 window.petApi?.ready();
-say('idle', 'Hello.');
+if (restoredFocus === 'active') {
+  say('focus', `Welcome back. ${formatDuration(state.focusRemaining)} left.`);
+} else if (restoredFocus !== 'finished') {
+  say('idle', `Day ${Math.max(1, state.growth.daysTogether)} together.`);
+}
 checkReminders();
 window.setInterval(checkReminders, REMINDER_CHECK_MS);
 
 window.setInterval(() => {
-  if (state.mode === 'sleep') return;
-  adjustStats({ mood: -1, energy: -1 });
+  state.lastDecayAt = Date.now();
+  if (state.mode !== 'sleep') {
+    adjustStats({ mood: -1, energy: -1 });
+  } else {
+    adjustStats({ mood: 0, energy: 1 });
+  }
 
-  if (state.energy < 24 && Math.random() > 0.55) {
-    nap();
+  if (state.energy < 18 && !state.focusKind && !state.activeCodexRunId) {
+    restoreWorkActivity();
   } else if (state.mood < 30 && Math.random() > 0.65) {
     say('idle', 'Snack?');
   }
-}, 9000);
+}, STAT_DECAY_MS);
